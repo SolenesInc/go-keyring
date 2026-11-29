@@ -47,10 +47,19 @@ func NewSecret(session dbus.ObjectPath, secret string) Secret {
 	}
 }
 
+// ErrPromptDismissed is returned when the user dismisses the prompt the
+// Secret Service shows for an unlock, a write or a delete.
+var ErrPromptDismissed = errors.New("the keyring's prompt was dismissed")
+
 // SecretService is an interface for the Secret Service dbus API.
 type SecretService struct {
 	*dbus.Conn
+	dest   string
 	object dbus.BusObject
+}
+
+func newSecretService(conn *dbus.Conn, dest string) *SecretService {
+	return &SecretService{Conn: conn, dest: dest, object: conn.Object(dest, servicePath)}
 }
 
 // NewSecretService inializes a new SecretService object.
@@ -60,10 +69,7 @@ func NewSecretService() (*SecretService, error) {
 		return nil, err
 	}
 
-	return &SecretService{
-		conn,
-		conn.Object(serviceName, servicePath),
-	}, nil
+	return newSecretService(conn, serviceName), nil
 }
 
 // OpenSession opens a secret service session.
@@ -75,14 +81,13 @@ func (s *SecretService) OpenSession() (dbus.BusObject, error) {
 		return nil, err
 	}
 
-	return s.Object(serviceName, sessionPath), nil
+	return s.Object(s.dest, sessionPath), nil
 }
 
 // CheckCollectionPath accepts dbus path and returns nil if the path is found
 // in the collection interface (and can be used).
 func (s *SecretService) CheckCollectionPath(path dbus.ObjectPath) error {
-	obj := s.Conn.Object(serviceName, servicePath)
-	val, err := obj.GetProperty(collectionsInterface)
+	val, err := s.object.GetProperty(collectionsInterface)
 	if err != nil {
 		return err
 	}
@@ -95,18 +100,13 @@ func (s *SecretService) CheckCollectionPath(path dbus.ObjectPath) error {
 	return errors.New("path not found")
 }
 
-// GetCollection returns a collection from a name.
-func (s *SecretService) GetCollection(name string) dbus.BusObject {
-	return s.Object(serviceName, dbus.ObjectPath(collectionBasePath+name))
-}
-
 // GetLoginCollection decides and returns the dbus collection to be used for login.
 func (s *SecretService) GetLoginCollection() dbus.BusObject {
 	path := dbus.ObjectPath(collectionBasePath + "login")
 	if err := s.CheckCollectionPath(path); err != nil {
 		path = dbus.ObjectPath(loginCollectionAlias)
 	}
-	return s.Object(serviceName, path)
+	return s.Object(s.dest, path)
 }
 
 // Unlock unlocks a collection.
@@ -118,7 +118,7 @@ func (s *SecretService) Unlock(collection dbus.ObjectPath) error {
 		return err
 	}
 
-	_, v, err := s.handlePrompt(prompt)
+	v, err := s.handlePrompt(prompt)
 	if err != nil {
 		return err
 	}
@@ -141,30 +141,6 @@ func (s *SecretService) Close(session dbus.BusObject) error {
 	return session.Call(sessionInterface+".Close", 0).Err
 }
 
-// CreateCollection with the supplied label.
-func (s *SecretService) CreateCollection(label string) (dbus.BusObject, error) {
-	properties := map[string]dbus.Variant{
-		collectionInterface + ".Label": dbus.MakeVariant(label),
-	}
-	var collection, prompt dbus.ObjectPath
-	err := s.object.Call(serviceInterface+".CreateCollection", 0, properties, "").
-		Store(&collection, &prompt)
-	if err != nil {
-		return nil, err
-	}
-
-	_, v, err := s.handlePrompt(prompt)
-	if err != nil {
-		return nil, err
-	}
-
-	if v.String() != "" {
-		collection = dbus.ObjectPath(v.String())
-	}
-
-	return s.Object(serviceName, collection), nil
-}
-
 // CreateItem creates an item in a collection, with label, attributes and a
 // related secret.
 func (s *SecretService) CreateItem(collection dbus.BusObject, label string, attributes map[string]string, secret Secret) error {
@@ -180,49 +156,54 @@ func (s *SecretService) CreateItem(collection dbus.BusObject, label string, attr
 		return err
 	}
 
-	_, _, err = s.handlePrompt(prompt)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	_, err = s.handlePrompt(prompt)
+	return err
 }
 
-// handlePrompt checks if a prompt should be handles and handles it by
-// triggering the prompt and waiting for the Secret service daemon to display
-// the prompt to the user.
-func (s *SecretService) handlePrompt(prompt dbus.ObjectPath) (bool, dbus.Variant, error) {
-	if prompt != dbus.ObjectPath("/") {
-		err := s.AddMatchSignal(dbus.WithMatchObjectPath(prompt),
-			dbus.WithMatchInterface(promptInterface),
-		)
-		if err != nil {
-			return false, dbus.MakeVariant(""), err
-		}
+// handlePrompt shows the prompt the Secret Service asked for, if any, and
+// waits for the user to answer it. It returns the prompt's result, or
+// ErrPromptDismissed when the user dismissed it.
+func (s *SecretService) handlePrompt(prompt dbus.ObjectPath) (dbus.Variant, error) {
+	none := dbus.MakeVariant("")
+	if prompt == dbus.ObjectPath("/") {
+		return none, nil
+	}
+	match := []dbus.MatchOption{
+		dbus.WithMatchObjectPath(prompt),
+		dbus.WithMatchInterface(promptInterface),
+		dbus.WithMatchMember("Completed"),
+	}
+	if err := s.AddMatchSignal(match...); err != nil {
+		return none, err
+	}
+	defer func() { _ = s.RemoveMatchSignal(match...) }()
 
-		defer func(s *SecretService, options ...dbus.MatchOption) {
-			_ = s.RemoveMatchSignal(options...)
-		}(s, dbus.WithMatchObjectPath(prompt), dbus.WithMatchInterface(promptInterface))
+	signals := make(chan *dbus.Signal, 1)
+	s.Signal(signals)
+	defer s.RemoveSignal(signals)
 
-		promptSignal := make(chan *dbus.Signal, 1)
-		s.Signal(promptSignal)
-
-		err = s.Object(serviceName, prompt).Call(promptInterface+".Prompt", 0, "").Err
-		if err != nil {
-			return false, dbus.MakeVariant(""), err
-		}
-
-		signal := <-promptSignal
-		switch signal.Name {
-		case promptInterface + ".Completed":
-			dismissed := signal.Body[0].(bool)
-			result := signal.Body[1].(dbus.Variant)
-			return dismissed, result, nil
-		}
-
+	if err := s.Object(s.dest, prompt).Call(promptInterface+".Prompt", 0, "").Err; err != nil {
+		return none, err
 	}
 
-	return false, dbus.MakeVariant(""), nil
+	for signal := range signals {
+		if signal.Path != prompt || signal.Name != promptInterface+".Completed" {
+			continue
+		}
+		if len(signal.Body) != 2 {
+			return none, fmt.Errorf("prompt %s completed with %d values, want 2", prompt, len(signal.Body))
+		}
+		dismissed, ok := signal.Body[0].(bool)
+		result, ok2 := signal.Body[1].(dbus.Variant)
+		if !ok || !ok2 {
+			return none, fmt.Errorf("prompt %s completed with values of the wrong types", prompt)
+		}
+		if dismissed {
+			return none, ErrPromptDismissed
+		}
+		return result, nil
+	}
+	return none, fmt.Errorf("the session bus closed while prompt %s was open", prompt)
 }
 
 // SearchItems returns a list of items matching the search object.
@@ -239,7 +220,7 @@ func (s *SecretService) SearchItems(collection dbus.BusObject, search interface{
 // GetSecret gets secret from an item in a given session.
 func (s *SecretService) GetSecret(itemPath dbus.ObjectPath, session dbus.ObjectPath) (*Secret, error) {
 	var secret Secret
-	err := s.Object(serviceName, itemPath).Call(itemInterface+".GetSecret", 0, session).Store(&secret)
+	err := s.Object(s.dest, itemPath).Call(itemInterface+".GetSecret", 0, session).Store(&secret)
 	if err != nil {
 		return nil, err
 	}
@@ -247,34 +228,14 @@ func (s *SecretService) GetSecret(itemPath dbus.ObjectPath, session dbus.ObjectP
 	return &secret, nil
 }
 
-// GetItemAttributes gets the attributes of an item.
-func (s *SecretService) GetItemAttributes(itemPath dbus.ObjectPath) (map[string]string, error) {
-	obj := s.Object(serviceName, itemPath)
-	variant, err := obj.GetProperty(itemInterface + ".Attributes")
-	if err != nil {
-		return nil, err
-	}
-
-	attrs, ok := variant.Value().(map[string]string)
-	if !ok {
-		return nil, fmt.Errorf("failed to parse attributes")
-	}
-
-	return attrs, nil
-}
-
 // Delete deletes an item from the collection.
 func (s *SecretService) Delete(itemPath dbus.ObjectPath) error {
 	var prompt dbus.ObjectPath
-	err := s.Object(serviceName, itemPath).Call(itemInterface+".Delete", 0).Store(&prompt)
+	err := s.Object(s.dest, itemPath).Call(itemInterface+".Delete", 0).Store(&prompt)
 	if err != nil {
 		return err
 	}
 
-	_, _, err = s.handlePrompt(prompt)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	_, err = s.handlePrompt(prompt)
+	return err
 }
