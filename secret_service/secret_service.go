@@ -3,6 +3,9 @@ package ss
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"unicode/utf8"
 
 	dbus "github.com/godbus/dbus/v5"
@@ -62,9 +65,44 @@ func newSecretService(conn *dbus.Conn, dest string) *SecretService {
 	return &SecretService{Conn: conn, dest: dest, object: conn.Object(dest, servicePath)}
 }
 
-// NewSecretService inializes a new SecretService object.
+// ErrNoSessionBus is returned when there is no session bus to reach, which
+// means there is no Secret Service.
+var ErrNoSessionBus = errors.New("no session bus: DBUS_SESSION_BUS_ADDRESS is unset and $XDG_RUNTIME_DIR/bus does not exist")
+
+// SessionBusAddress returns the address of the user's session bus: the
+// DBUS_SESSION_BUS_ADDRESS environment variable, or else the socket at
+// $XDG_RUNTIME_DIR/bus. It refuses an address that is not a local unix
+// socket, so the Secret Service is never reached over a network, and it never
+// starts a bus, as godbus's autolaunch would with dbus-launch.
+func SessionBusAddress() (string, error) {
+	address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
+	if address == "" || address == "autolaunch:" {
+		dir := os.Getenv("XDG_RUNTIME_DIR")
+		if dir == "" {
+			dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+		}
+		bus := filepath.Join(dir, "bus")
+		if _, err := os.Stat(bus); err != nil {
+			return "", ErrNoSessionBus
+		}
+		address = "unix:path=" + dbus.EscapeBusAddressValue(bus)
+	}
+	for _, entry := range strings.Split(address, ";") {
+		if !strings.HasPrefix(entry, "unix:") {
+			return "", fmt.Errorf("session bus address %q is not a local unix socket", address)
+		}
+	}
+	return address, nil
+}
+
+// NewSecretService connects to the Secret Service on the session bus, on a
+// connection of its own. Close it with Disconnect when done.
 func NewSecretService() (*SecretService, error) {
-	conn, err := dbus.SessionBus()
+	address, err := SessionBusAddress()
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dbus.Connect(address)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +172,11 @@ func (s *SecretService) Unlock(collection dbus.ObjectPath) error {
 	}
 
 	return nil
+}
+
+// Disconnect closes the connection NewSecretService opened.
+func (s *SecretService) Disconnect() error {
+	return s.Conn.Close()
 }
 
 // Close closes a secret service dbus session.

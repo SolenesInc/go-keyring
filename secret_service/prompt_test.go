@@ -46,17 +46,15 @@ func connectTestBus(t *testing.T) *dbus.Conn {
 	if runtime.GOOS != "linux" {
 		t.Skip("the Secret Service is the Linux keychain")
 	}
-	conn, err := dbus.SessionBusPrivateNoAutoStartup()
+	address, err := SessionBusAddress()
 	if err != nil {
 		t.Skip("no session bus:", err)
 	}
+	conn, err := dbus.Connect(address)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { conn.Close() })
-	if err := conn.Auth(nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Hello(); err != nil {
-		t.Fatal(err)
-	}
 	return conn
 }
 

@@ -16,6 +16,7 @@ func (s secretServiceProvider) Set(service, user, pass string) error {
 	if err != nil {
 		return err
 	}
+	defer svc.Disconnect()
 
 	// open a session
 	session, err := svc.OpenSession()
@@ -80,6 +81,7 @@ func (s secretServiceProvider) Get(service, user string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer svc.Disconnect()
 
 	item, err := s.findItem(svc, service, user)
 	if err != nil {
@@ -113,6 +115,7 @@ func (s secretServiceProvider) Delete(service, user string) error {
 	if err != nil {
 		return err
 	}
+	defer svc.Disconnect()
 
 	item, err := s.findItem(svc, service, user)
 	if err != nil {
