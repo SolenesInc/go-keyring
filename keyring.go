@@ -6,17 +6,13 @@ import "errors"
 // keyring_unix.go
 var provider Keyring = fallbackServiceProvider{}
 
-// restoreProvider is set by platform init to restore the real provider after MockInit
-var restoreProvider func()
-
 var (
 	// ErrNotFound is the expected error if the secret isn't found in the
 	// keyring.
 	ErrNotFound = errors.New("secret not found in keyring")
 	// ErrSetDataTooBig is returned if `Set` was called with too much data.
 	// On MacOS: The combination of service, username & password should not exceed ~3000 bytes
-	// On Windows: The service is limited to 32KiB while the password is limited to 2560 bytes
-	// On Linux/Unix: There is no theoretical limit but performance suffers with big values (>100KiB)
+	// On Linux: There is no theoretical limit but performance suffers with big values (>100KiB)
 	ErrSetDataTooBig = errors.New("data passed to Set was too big")
 )
 
@@ -28,10 +24,6 @@ type Keyring interface {
 	Get(service, user string) (string, error)
 	// Delete secret from keyring.
 	Delete(service, user string) error
-	// DeleteAll deletes all secrets for a given service
-	DeleteAll(service string) error
-	// ListUsers returns a list of all users for a given service
-	ListUsers(service string) ([]string, error)
 }
 
 // Set password in keyring for user.
@@ -47,14 +39,4 @@ func Get(service, user string) (string, error) {
 // Delete secret from keyring.
 func Delete(service, user string) error {
 	return provider.Delete(service, user)
-}
-
-// DeleteAll deletes all secrets for a given service
-func DeleteAll(service string) error {
-	return provider.DeleteAll(service)
-}
-
-// ListUsers returns a list of all users for a given service
-func ListUsers(service string) ([]string, error) {
-	return provider.ListUsers(service)
 }

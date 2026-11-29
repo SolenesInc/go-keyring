@@ -22,7 +22,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/zalando/go-keyring/internal/shellescape"
+	"github.com/SolenesInc/go-keyring/internal/shellescape"
 )
 
 const (
@@ -34,10 +34,6 @@ const (
 )
 
 type macOSXKeychain struct{}
-
-// func (*MacOSXKeychain) IsAvailable() bool {
-// 	return exec.Command(execPathKeychain).Run() != exec.ErrNotFound
-// }
 
 // Get password from macos keyring given service and user name.
 func (k macOSXKeychain) Get(service, username string) (string, error) {
@@ -127,92 +123,7 @@ func (k macOSXKeychain) Delete(service, username string) error {
 	return err
 }
 
-// DeleteAll deletes all secrets for a given service
-func (k macOSXKeychain) DeleteAll(service string) error {
-	// if service is empty, do nothing otherwise it might accidentally delete all secrets
-	if service == "" {
-		return ErrNotFound
-	}
-	// Delete each secret in a while loop until there is no more left
-	// under the service
-	for {
-		out, err := exec.Command(
-			execPathKeychain,
-			"delete-generic-password",
-			"-s", service).CombinedOutput()
-		if strings.Contains(string(out), "could not be found") {
-			return nil
-		} else if err != nil {
-			return err
-		}
-	}
-
-}
-
-// ListUsers returns a list of all users for a given service
-func (k macOSXKeychain) ListUsers(service string) ([]string, error) {
-	if service == "" {
-		return []string{}, nil
-	}
-
-	// Get the default keychain since there can be multiple keychains
-	defaultKeychainOut, err := exec.Command(execPathKeychain, "default-keychain").CombinedOutput()
-	if err != nil {
-		return nil, err
-	}
-	// Take first line in case multiple default keychains are returned
-	firstLine := strings.SplitN(strings.TrimSpace(string(defaultKeychainOut)), "\n", 2)[0]
-	defaultKeychain := strings.Trim(strings.TrimSpace(firstLine), `"`)
-
-	// dump-keychain (not dump-keyring) requires a keychain path
-	out, err := exec.Command(execPathKeychain, "dump-keychain", defaultKeychain).CombinedOutput()
-	if err != nil {
-		return nil, err
-	}
-
-	var users []string
-	seenUsers := make(map[string]bool)
-	var currentKeychain, currentSvc, currentAcct string
-	lines := strings.Split(string(out), "\n")
-
-	for _, line := range lines {
-		switch {
-		case strings.HasPrefix(strings.TrimSpace(line), "keychain:"):
-			if currentKeychain == defaultKeychain && currentSvc == service && currentAcct != "" && !seenUsers[currentAcct] {
-				seenUsers[currentAcct] = true
-				users = append(users, currentAcct)
-			}
-			currentKeychain = strings.Trim(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "keychain:")), `"`)
-			currentSvc = ""
-			currentAcct = ""
-		case strings.Contains(line, `"svce"`):
-			currentSvc = parseDumpKeychainBlob(line)
-		case strings.Contains(line, `"acct"`):
-			currentAcct = parseDumpKeychainBlob(line)
-		}
-	}
-	if currentKeychain == defaultKeychain && currentSvc == service && currentAcct != "" && !seenUsers[currentAcct] {
-		users = append(users, currentAcct)
-	}
-
-	return users, nil
-}
-
-func parseDumpKeychainBlob(line string) string {
-	idx := strings.Index(line, `="`)
-	if idx == -1 {
-		return ""
-	}
-	start := idx + 2
-	end := strings.Index(line[start:], `"`)
-	if end == -1 {
-		return ""
-	}
-	return line[start : start+end]
-}
-
 func init() {
 	p := macOSXKeychain{}
 	provider = p
-	restoreProvider = func() { provider = p }
 }

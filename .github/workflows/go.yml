@@ -59,7 +59,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [macOS-latest, windows-latest]
+        os: [macOS-latest]
 
     permissions:
       contents: read
@@ -85,29 +85,3 @@ jobs:
     - name: Test
       run: |
         go test -v ./...
-
-  build-freebsd:
-    name: Build (FreeBSD)
-    # runs-on: macos-12
-    runs-on: ubuntu-latest
-
-    permissions:
-      contents: read
-
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-    - name: Test in FreeBSD
-      id: test
-      uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
-      with:
-        usesh: true
-        prepare: pkg install -y go gnome-keyring
-        run: |
-          go version
-          go build -v
-          dbus-run-session -- sh -c "echo 'somecredstorepass' | gnome-keyring-daemon --unlock; go test -v ./..."
-          # verify that we can build for freebsd with cgo disabled
-          # This will disable the functionality as it depends on cgo (via
-          # godbus) but should still be buildable to not break backwards
-          # compatibility
-          CGO_ENABLED=0 go build -v

@@ -3,7 +3,7 @@ package shellescape_test
 import (
 	"testing"
 
-	"github.com/zalando/go-keyring/internal/shellescape"
+	"github.com/SolenesInc/go-keyring/internal/shellescape"
 )
 
 func assertEqual(t *testing.T, s, expected string) {
