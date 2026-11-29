@@ -21,8 +21,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-
-	"github.com/SolenesInc/go-keyring/internal/shellescape"
 )
 
 const (
@@ -95,7 +93,8 @@ func (k macOSXKeychain) Set(service, username, password string) error {
 // reads whole. A longer line is split, which can hide a failed add (#153).
 const maxSecurityLineLen = 4095
 
-// setCommand returns the `security -i` line that stores password, or
+// setCommand returns the `security -i` line that stores password, ErrInvalidName
+// if a token holds a character the line's parser could read as syntax, or
 // ErrSetDataTooBig if the line is too long for `security -i` to read whole.
 func setCommand(service, username, password string) (string, error) {
 	// if the added secret has multiple lines or some non ascii,
@@ -103,7 +102,12 @@ func setCommand(service, username, password string) (string, error) {
 	// encode all passwords
 	password = base64EncodingPrefix + base64.StdEncoding.EncodeToString([]byte(password))
 
-	command := fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", shellescape.Quote(service), shellescape.Quote(username), shellescape.Quote(password))
+	for _, token := range []string{service, username, password} {
+		if !validName(token) {
+			return "", ErrInvalidName
+		}
+	}
+	command := fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n", service, username, password)
 	if len(command) > maxSecurityLineLen {
 		return "", ErrSetDataTooBig
 	}

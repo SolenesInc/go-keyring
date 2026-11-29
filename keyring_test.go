@@ -130,3 +130,22 @@ func TestDeleteNonExisting(t *testing.T) {
 		t.Errorf("Expected error ErrNotFound, got %s", err)
 	}
 }
+
+// Set, Get and Delete must refuse names that security -i could parse as
+// syntax on macOS, on every platform, so a caller finds out wherever it runs.
+func TestInvalidNames(t *testing.T) {
+	for _, bad := range []string{"", "-w", "it's", "back\\slash", "two\nlines", "has space", "quo\"te", "semi;colon", "tab\there"} {
+		if err := Set(bad, user, password); err != ErrInvalidName {
+			t.Errorf("Set(service %q): got %v, want ErrInvalidName", bad, err)
+		}
+		if err := Set(service, bad, password); err != ErrInvalidName {
+			t.Errorf("Set(user %q): got %v, want ErrInvalidName", bad, err)
+		}
+		if _, err := Get(bad, user); err != ErrInvalidName {
+			t.Errorf("Get(service %q): got %v, want ErrInvalidName", bad, err)
+		}
+		if err := Delete(service, bad); err != ErrInvalidName {
+			t.Errorf("Delete(user %q): got %v, want ErrInvalidName", bad, err)
+		}
+	}
+}

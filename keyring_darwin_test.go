@@ -19,6 +19,14 @@ func TestSetCommandMaxLength(t *testing.T) {
 	}
 }
 
+// setCommand must refuse a name that security -i could parse as syntax, such
+// as a newline that would start a second command.
+func TestSetCommandRefusesSyntax(t *testing.T) {
+	if _, err := setCommand("svc\ndelete-generic-password -s other", "user", "password"); err != ErrInvalidName {
+		t.Fatalf("got %v, want ErrInvalidName", err)
+	}
+}
+
 // setCommandOfLen calls setCommand with a service name padded so that the
 // command is n bytes long.
 func setCommandOfLen(t *testing.T, n int) (string, error) {
